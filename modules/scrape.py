@@ -31,7 +31,7 @@ class MapillaryAPIClient:
         self.img_search_fields = ','.join(cfg.scrp.img_search_fields)
         self.img_detail_fields = ','.join(cfg.scrp.img_detail_fields)
         
-    def request_images(self, bbox: str):
+    def request_images(self, bbox: str, is_pano: bool):
         """
         Query Mapillary for images inside a bounding box.
         Returns a list of image objects with basic metadata.
@@ -40,6 +40,7 @@ class MapillaryAPIClient:
             "https://graph.mapillary.com/images"
             f"?access_token={self.api_key}"
             f"&bbox={bbox}"
+            f"&is_pano={is_pano}"
             f"&fields={self.img_search_fields}"
             # f"&limit={limit}"
         )
@@ -139,18 +140,30 @@ class MapillaryImageFetcher:
     def fetch_image_cands_per_crossing(self) -> pd.DataFrame:
         df_crossing = prepare_df_crossing(self.cfg)
         df_image_cand = self.load_df_image_cand()
+
+        ### checking for duplicate images and sampling crossings with distance threshold
+        # dup_imgs = df_image_cand.dropna()[df_image_cand['img_id'].dropna().duplicated(keep=False)][['crossing_id', 'img_id', 'img_lat', 'img_lon']]
+        # print(dup_imgs)
+        # print(df_crossing[df_crossing['crossingid'].isin(dup_imgs['crossing_id'])][['crossingid', 'latitude', 'longitude']])
+        # df_gb = df_image_cand.dropna(subset=['img_id']).groupby(['crossing_id', 'seq_id']).apply(lambda x: x['dist'].min())
+        # dist_threshold = 0.00027
+        # print(df_gb[df_gb > dist_threshold])
+        # target_crossing, seq_id, dist = df_gb[df_gb > dist_threshold].sample(1).reset_index().squeeze()
+        # print(df_image_cand[df_image_cand['crossing_id'] == target_crossing].dropna(subset=['img_id']).sort_values('seq_id')[['crossing_id', 'seq_id', 'img_id', 'img_lat', 'img_lon', 'dist']])
+        # print(df_crossing[df_crossing['crossingid'] == target_crossing][['crossingid', 'latitude', 'longitude']])
+
         for i, row in tqdm(df_crossing[['crossingid', 'latitude', 'longitude']].iterrows(), total=df_crossing.shape[0]):
             crossing_id, xing_lat, xing_lon = row
             if crossing_id in df_image_cand['crossing_id'].values:
                 continue
             bbox_exact_match = f"{xing_lon - self.cfg.scrp.bbox_offset},{xing_lat - self.cfg.scrp.bbox_offset},{xing_lon + self.cfg.scrp.bbox_offset},{xing_lat + self.cfg.scrp.bbox_offset}"
-            imgs = self.mapillary_client.request_images(bbox_exact_match)
-
+            imgs = self.mapillary_client.request_images(bbox_exact_match, is_pano=True)
+            
             details_concat = [{'crossing_id': crossing_id}]
             for img in imgs:
                 img_id = img["id"]
-                if img_id in df_image_cand['img_id'].values:
-                    continue
+                # if img_id in df_image_cand['img_id'].values:
+                #     continue
                 details = self.mapillary_client.request_image_details(img_id)
                 details['crossing_id'] = crossing_id
                 details = self.reformat_image_details(details, xing_lat, xing_lon)
@@ -205,14 +218,16 @@ class MapillaryImageFetcher:
         df_crossing_seq = df_image_gp.apply(lambda x: x.loc[x['dist'].idxmin()]).reset_index(drop=False) # for each crossing and sequence group, leave only an image with the minimum distance to the crossing, which is min of 'dist' column.
 
         df_image_ids_per_seq = df_image_ids_per_seq.set_index('seq_id')
-        assert df_image_ids_per_seq['img_ids'].str.len().max() <= 10**IMG_POS_ZFILL, \
+        assert df_image_ids_per_seq['img_ids'].str.len().max() < 10**IMG_POS_ZFILL, \
             f"The image position index (img_pos) will exceed the maximum number of digits allowed by IMG_POS_ZFILL={IMG_POS_ZFILL}. Please increase IMG_POS_ZFILL to accommodate the maximum sequence length."
 
         for i, row in tqdm(df_crossing_seq.iterrows(), total=df_crossing_seq.shape[0]):
+            assert row['is_pano'], f"Image {row['img_id']} in sequence {row['seq_id']} for crossing {row['crossing_id']} is not panoramic." # collect only panoramic images
+
             crossing_id = row['crossing_id']
             seq_id = row['seq_id']
             img_id = row['img_id']
-            xing_lat, xing_lon = df_crossing.loc[df_crossing['CROSSING'] == crossing_id, ['LATITUDE', 'LONGITUD']].values[0]
+            xing_lat, xing_lon = df_crossing.loc[df_crossing['crossingid'] == crossing_id, ['latitude', 'longitude']].values[0]
             if not df_image_seq[(df_image_seq['crossing_id'] == crossing_id) & (df_image_seq['seq_id'] == seq_id)].empty:
                 continue
 
@@ -246,7 +261,7 @@ class MapillaryImageFetcher:
                     details = self.reformat_image_details(details, xing_lat, xing_lon)
                     details['img_pos'] = img_pos_temp
 
-                    if details['dist'] > self.cfg.scrp.dist_thres_filter_img_seq:
+                    if details['dist'] > self.cfg.scrp.dist_thres_img_seq:
                         config['within_boundary'] = False
                     df_details_temp = pd.DataFrame([details], columns=df_image_seq.columns)
                     if search_direction == 'forward':

@@ -192,13 +192,14 @@ def prepare_df_crossing(cfg):
     df_crossing = df_crossing[df_crossing['crossingpurpose'] == 'Highway']
     df_crossing = df_crossing[df_crossing['crossingposition'] == 'At Grade']
     df_crossing = df_crossing[df_crossing['crossingclosed'] == 'No']
-    df_crossing = df_crossing[~df_crossing['latlongsource'].isin(['Actual', 'Estimated'])] # ['Actual', 'Estimated', nan]
+    df_crossing = df_crossing[df_crossing['latlongsource'].isin(['Actual', 'Estimated'])] # ['Actual', 'Estimated', nan]
     
-    # drop rows with missing latitude, longitude, and geocoded_lat_long
-    df_crossing = df_crossing[~df_crossing[['latitude', 'longitude', 'geocoded_lat_long']].isna().all(axis=1)]
-
     # type cast
     df_crossing[['latitude', 'longitude']] = df_crossing[['latitude', 'longitude']].astype(float)
+    
+    # drop rows with missing or wrong latitude, longitude, and geocoded_lat_long
+    df_crossing = df_crossing[~df_crossing[['latitude', 'longitude', 'geocoded_lat_long']].isna().all(axis=1)]
+    df_crossing = df_crossing[(df_crossing['latitude'].between(24, 50)) & (df_crossing['longitude'].between(-125, -66))] # lat, lon range of 48 states (except Alaska and Hawaii)
     
     # # check city description against city, county, state combination
     # df_loc = df_crossing[['latitude', 'longitude', 'geocoded_lat_long', 'statename', 'countyname', 'cityname', 'citydescription']]

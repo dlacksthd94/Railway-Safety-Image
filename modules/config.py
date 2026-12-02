@@ -45,7 +45,7 @@ IMG_DETAIL_FIELDS: Final[tuple[str, ...]] = (
     # "detections", # object detection - can be fetched using other API: https://www.mapillary.com/developer/api-documentation#detection
 )
 
-BBOX_OFFSET: Final[float] = 0.0001 # 0.00001 ≒ 1.11 meters
+BBOX_OFFSET: Final[float] = 0.0002 # 0.00001 ≒ 1.11 meters
 DIST_THRES_IMG_SEQ: Final[float] = 0.0005 # 0.00001 ≒ 1.11 meters
 
 FOV: Final[int] = 85
